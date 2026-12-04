@@ -31,6 +31,9 @@
 
         const GAS_URL = 'https://script.google.com/macros/s/AKfycbx7LXFfGHuvREa08CUxKBOcNawrbPz-9WRblrgK9LtN58OStyLem1ykqhg6W8uWlBn2Mw/exec';
 
+        // B列（ສະຖານະ / Status）の選択肢
+        const STATUS_OPTIONS = ['ຄູ່', 'ຊາຍດ່ຽວ', 'ຍິງດ່ຽວ'];
+
         // 多言語対応のラベル定義（タイ版：EN / ລາວ / ไทย / 日本語）
         const TRANSLATIONS = {
             en: {
@@ -139,7 +142,6 @@
             const yy = parseInt(yymmdd.slice(0, 2), 10);
             const mm = yymmdd.slice(2, 4);
             const dd = yymmdd.slice(4, 6);
-            // 有効期限は2000年代、生年月日は現在年の下2桁より大きければ1900年代
             const currentYY = new Date().getFullYear() % 100;
             const year = isExpiry
                 ? (2000 + yy)
@@ -164,7 +166,6 @@
             const img = new Image();
             img.onload = () => {
                 const canvas = document.createElement('canvas');
-                // 横長のMRZ切り抜き画像なら全体を使い、パスポート全体なら下部45%を切り出す
                 const isCroppedMrz = (img.width / img.height) > 2.2;
                 const cropY = isCroppedMrz ? 0 : Math.floor(img.height * 0.55);
                 const cropH = img.height - cropY;
@@ -175,7 +176,6 @@
                 const ctx = canvas.getContext('2d');
                 ctx.drawImage(img, 0, cropY, img.width, cropH, 0, 0, canvas.width, canvas.height);
 
-                // グレースケール＋コントラスト強調
                 const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
                 const d = imgData.data;
                 for (let i = 0; i < d.length; i += 4) {
@@ -215,8 +215,12 @@
                 try {
                     const response = await fetch(GAS_URL);
                     const data = await response.json();
-                    if (data && data.rows) setWorkers(data.rows);
+                    if (data && data.rows) {
+                        setWorkers(data.rows);
+                        return data.rows;
+                    }
                 } catch (e) { console.error(e); } finally { setLoading(false); }
+                return [];
             };
 
             const handleEditStart = () => { setEditData({ ...selectedWorker }); setIsEditing(true); };
@@ -225,10 +229,18 @@
             const handleSave = async () => {
                 const payload = { ...editData, action: "update", _row: editData._row };
                 try {
-                    await fetch(GAS_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                    await fetch(GAS_URL, {
+                        method: 'POST',
+                        mode: 'no-cors',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
                     setIsEditing(false);
-                    await fetchData();
-                    setSelectedWorker(editData);
+                    // GAS側で自動生成されたdriveUrlを含め、最新のシート行を取得して反映
+                    const latestRows = await fetchData();
+                    const updatedRow = latestRows.find(r => r._row === editData._row) || editData;
+                    setSelectedWorker(updatedRow);
+                    setEditData(updatedRow);
                     alert(t.updating);
                 } catch (e) { alert(t.saveFailed); }
             };
@@ -245,7 +257,6 @@
                     });
                     let { data: { text } } = await worker.recognize(mrzCanvas);
 
-                    // 切り出しで十分読めなかった場合は元画像全体で再試行
                     if (!text || text.trim().length < 25) {
                         const fullRes = await worker.recognize(file);
                         text = fullRes.data.text;
@@ -260,20 +271,16 @@
                         .map(l => l.replace(/\s+/g, '').trim())
                         .filter(Boolean);
 
-                    // 1行目: P<LAOPHILA<<DAOHEUANG<<<... （OCR誤認識の P<LA0 / PKLAO も許容）
                     const mrzLine1 = lines.find(l => /^P[<K]LA[O0]/i.test(l))
                                   || lines.find(l => l.includes('<<') && !/\d{6}/.test(l));
 
-                    // 2行目: P2922638<1LAO8607047M3403048<<<<<<<<<<<<<<<2
                     const mrzLine2 = lines.find(l => /[A-Z0-9]{7,9}[<K]\dLA[O0]\d{6}\d[MF<]\d{6}/.test(l))
                                   || lines.find(l => /\d{6}\d[MF<]\d{6}/.test(l));
 
                     const updates = {};
 
                     if (mrzLine1) {
-                        // P<LAO (5文字) を除去し、末尾の連続する '<' を削除
                         let body = mrzLine1.replace(/^P[<K]LA[O0]/i, '').replace(/<+$/g, '');
-                        // '<<' で姓と名を分割（OCRで '<K' に化けた場合も考慮）
                         const parts = body.includes('<<') ? body.split('<<') : body.split(/<K|K</);
                         const surname = (parts[0] || '').replace(/<+/g, ' ').trim();
                         const givenName = (parts.slice(1).join(' ') || '').replace(/<+/g, ' ').trim();
@@ -405,11 +412,27 @@
                                         <div key={key}>
                                             <label className="text-[10px] uppercase font-bold text-slate-400">{t.fields[key]}</label>
                                             {isEditing ? (
-                                                <input 
-                                                    className="w-full font-semibold text-sm border-b pb-1 focus:outline-none focus:border-emerald-500 bg-emerald-50/50 px-1"
-                                                    value={editData[key] || ''} 
-                                                    onChange={(e) => handleInputChange(key, e.target.value)} 
-                                                />
+                                                key === 'status' ? (
+                                                    <select
+                                                        className="w-full font-semibold text-sm border-b pb-1 focus:outline-none focus:border-emerald-500 bg-emerald-50/50 px-1"
+                                                        value={editData[key] || ''}
+                                                        onChange={(e) => handleInputChange(key, e.target.value)}
+                                                    >
+                                                        <option value="">-- ສະຖານະ --</option>
+                                                        {STATUS_OPTIONS.map(opt => (
+                                                            <option key={opt} value={opt}>{opt}</option>
+                                                        ))}
+                                                        {editData[key] && !STATUS_OPTIONS.includes(editData[key]) && (
+                                                            <option value={editData[key]}>{editData[key]}</option>
+                                                        )}
+                                                    </select>
+                                                ) : (
+                                                    <input 
+                                                        className="w-full font-semibold text-sm border-b pb-1 focus:outline-none focus:border-emerald-500 bg-emerald-50/50 px-1"
+                                                        value={editData[key] || ''} 
+                                                        onChange={(e) => handleInputChange(key, e.target.value)} 
+                                                    />
+                                                )
                                             ) : (
                                                 <div className="font-semibold text-sm border-b pb-1">
                                                     {selectedWorker[key] || '-'}
