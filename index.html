@@ -48,6 +48,7 @@
 </head>
 <body class="min-h-screen flex flex-col items-center p-6 text-white">
 
+    <!-- ログイン画面 -->
     <div id="auth-section" class="w-full max-w-md space-y-6">
         <div class="text-center">
             <h1 class="text-5xl font-black italic text-emerald-500 tracking-tighter">HSDEC</h1>
@@ -72,6 +73,7 @@
                 <label class="block text-[10px] font-black text-slate-500 uppercase mb-2 tracking-widest">Select User</label>
                 <select id="user-select" class="w-full bg-slate-800 border-none p-4 rounded-xl text-white font-bold outline-none">
                     <option value="Takashi">Takashi (Admin)</option>
+                    <option value="Sourideth">Sourideth (Staff)</option>
                     <option value="Chansouk">Chansouk (Staff)</option>
                     <option value="Mim">Mim (Staff)</option>
                     <option value="Chanthaviphone">Chanthaviphone (VV)</option>
@@ -89,6 +91,7 @@
         </div>
     </div>
 
+    <!-- メインハブ画面 -->
     <div id="menu-section" class="w-full max-w-5xl hidden flex flex-col space-y-12 py-10">
         <div class="flex justify-between items-end px-4">
             <div>
@@ -101,9 +104,23 @@
             <button onclick="location.reload()" class="text-[10px] font-black text-slate-500 hover:text-white uppercase border border-slate-700 px-6 py-3 rounded-full transition">Logout</button>
         </div>
         <div id="menu-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 px-4">
-            </div>
+        </div>
     </div>
 
+    <!-- ワーカー国選択（ワンクッション画面） -->
+    <div id="worker-country-section" class="w-full max-w-4xl hidden flex flex-col space-y-10 py-10">
+        <div class="flex justify-between items-end px-4">
+            <div>
+                <h2 class="text-4xl md:text-5xl font-black italic tracking-tighter text-white uppercase">Workers Entry</h2>
+                <p id="worker-country-sub" class="text-emerald-500 font-black uppercase text-[10px] tracking-widest mt-2">SELECT SENDING COUNTRY</p>
+            </div>
+            <button onclick="backToMainMenu()" class="text-[10px] font-black text-slate-400 hover:text-white uppercase border border-slate-700 px-6 py-3 rounded-full transition">Back to Hub</button>
+        </div>
+        <div id="worker-country-grid" class="grid grid-cols-1 md:grid-cols-3 gap-8 px-4">
+        </div>
+    </div>
+
+    <!-- イベント詳細モーダル -->
     <div id="eventModal" onclick="this.style.display='none'">
         <div class="bg-slate-900 border border-emerald-500/30 rounded-[2.5rem] p-8 w-[85%] max-w-xs text-center" onclick="event.stopPropagation()">
             <h3 id="modalTitle" class="text-xl font-black text-white mb-2 italic uppercase"></h3>
@@ -117,21 +134,29 @@
         const CALENDAR_ID = 'hsdec.la@gmail.com';
         const API_KEY = 'AIzaSyCzE9RsYu1ec6_b0ePHj_7FEOh9aF0fQi0';
 
+        // ログインユーザーごとの許可国リスト（kr: 韓国, jp: 日本, th: タイ）
         const USER_DB = {
-            "Takashi": { pw: "Tks83446412", role: "admin" },
-            "Chansouk": { pw: "97372185", role: "staff" },
-            "Mim": { pw: "78277996", role: "staff" },
-            "Chanthaviphone": { pw: "96086112", role: "vv" },
-            "Sengmala": { pw: "22886998", role: "sv" },
-            "Guest": { pw: "HSDEC2025", role: "guest" }
+            "Takashi":        { pw: "Tks83446412", role: "admin", countries: ["kr", "jp", "th"] },
+            "Sourideth":      { pw: "54475819",   role: "staff", countries: ["th"] }
+            "Chansouk":       { pw: "97372185",    role: "staff", countries: ["kr", "jp", "th"] },
+            "Mim":            { pw: "78277996",    role: "staff", countries: ["jp", "th"] },
+            "Chanthaviphone": { pw: "96086112",    role: "vv",    countries: ["kr"] },
+            "Sengmala":       { pw: "22886998",    role: "sv",    countries: ["th"] },
+            "Guest":          { pw: "HSDEC2025",   role: "guest", countries: ["jp"] }
         };
 
+        const WORKER_COUNTRIES = [
+            { code: 'kr', title: 'Korea', desc: 'KOREA SENDING WORKERS', flag: '🇰🇷' },
+            { code: 'jp', title: 'Japan', desc: 'JAPAN SENDING WORKERS', flag: '🇯🇵' },
+            { code: 'th', title: 'Thailand', desc: 'THAILAND SENDING WORKERS', flag: '🇹🇭' }
+        ];
+
         let mainCalendar;
-        let selectedScreenMode = 'pc'; // デフォルトはPCモード
+        let selectedScreenMode = 'pc';
+        let currentUser = null;
 
         window.onload = function() { initCalendar(); };
 
-        // モード切替の関数
         function setScreenMode(mode) {
             selectedScreenMode = mode;
             const pcBtn = document.getElementById('mode-pc');
@@ -175,7 +200,8 @@
             const name = document.getElementById('user-select').value;
             const pass = document.getElementById('pass').value;
             if (USER_DB[name] && USER_DB[name].pw === pass) {
-                showMenu(name, USER_DB[name].role);
+                currentUser = { name, ...USER_DB[name] };
+                showMenu(currentUser.name, currentUser.role);
             } else {
                 document.getElementById('error').classList.remove('hidden');
                 setTimeout(() => { document.getElementById('error').classList.add('hidden'); }, 2000);
@@ -184,6 +210,7 @@
 
         function showMenu(name, role) {
             document.getElementById('auth-section').classList.add('hidden');
+            document.getElementById('worker-country-section').classList.add('hidden');
             document.getElementById('menu-section').classList.remove('hidden');
             document.getElementById('welcome-msg').innerText = `IDENTIFIED AS: ${name} / ROLE: ${role.toUpperCase()}`;
             document.getElementById('current-mode-msg').innerText = `MODE: ${selectedScreenMode.toUpperCase()}`;
@@ -193,7 +220,7 @@
             
             const allMenus = [
                 { title: 'Timeline', desc: 'HISTORY & SCHEDULE', icon: '⏳', url: 'timeline.html', roles: ['admin', 'staff', 'sv', 'vv', 'guest'] },
-                { title: 'Workers', desc: 'DATABASE MANAGEMENT', icon: '👤', url: 'worker.html', roles: ['admin', 'staff', 'sv', 'vv', 'guest'] },
+                { title: 'Workers', desc: 'DATABASE MANAGEMENT', icon: '👤', url: 'worker.html', roles: ['admin', 'staff', 'sv', 'vv', 'guest'], isWorkerEntry: true },
                 { title: 'Calendar Edit', desc: 'SCHEDULE OVERRIDE', icon: '📅', url: 'calendar_edit.html', roles: ['admin', 'staff'] },
                 { title: 'Finance', desc: 'ACCOUNTING SYSTEM', icon: '💰', url: 'finance.html', roles: ['admin', 'staff'] },
                 { title: 'Diary', desc: 'DAILY FIELD REPORTS', icon: '📝', url: 'diary.html', roles: ['admin', 'staff', 'sv'] },
@@ -206,8 +233,9 @@
                     const card = document.createElement('div');
                     card.className = "menu-card p-10 rounded-[2.5rem] cursor-pointer group";
                     
-                    // 外部サイト（Googleドライブ等）以外は、末尾に「?mode=pc」または「?mode=mobile」をつけて遷移させる
-                    if (m.url.startsWith('http')) {
+                    if (m.isWorkerEntry) {
+                        card.onclick = () => openWorkerCountrySelect();
+                    } else if (m.url.startsWith('http')) {
                         card.onclick = () => window.open(m.url, '_blank');
                     } else {
                         card.onclick = () => location.href = `${m.url}?mode=${selectedScreenMode}`;
@@ -217,6 +245,36 @@
                     grid.appendChild(card);
                 }
             });
+        }
+
+        function openWorkerCountrySelect() {
+            document.getElementById('menu-section').classList.add('hidden');
+            document.getElementById('worker-country-section').classList.remove('hidden');
+            document.getElementById('worker-country-sub').innerText = `USER: ${currentUser.name} / MODE: ${selectedScreenMode.toUpperCase()}`;
+
+            const grid = document.getElementById('worker-country-grid');
+            grid.innerHTML = '';
+
+            WORKER_COUNTRIES.forEach(c => {
+                if (!currentUser.countries.includes(c.code)) return;
+
+                const card = document.createElement('div');
+                card.className = "menu-card p-10 rounded-[2.5rem] cursor-pointer group text-center";
+                card.onclick = () => {
+                    location.href = `worker.html?mode=${selectedScreenMode}&country=${c.code}`;
+                };
+                card.innerHTML = `
+                    <div class="text-5xl mb-4 group-hover:scale-110 transition-transform">${c.flag}</div>
+                    <h3 class="text-2xl font-black tracking-tight uppercase italic">${c.title}</h3>
+                    <p class="text-slate-500 text-[10px] mt-3 font-bold uppercase tracking-widest">${c.desc}</p>
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        function backToMainMenu() {
+            document.getElementById('worker-country-section').classList.add('hidden');
+            document.getElementById('menu-section').classList.remove('hidden');
         }
     </script>
 </body>
