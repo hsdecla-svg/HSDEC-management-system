@@ -29,7 +29,6 @@
     <script type="text/babel">
         const { useState, useEffect, useMemo } = React;
 
-        // ★ここをタイ用スプレッドシートのGAS URLに差し替えてください
         const GAS_URL = 'https://script.google.com/macros/s/AKfycbxfCvnQYTvPR2lhdropUAD-VopdS_MoDjMi7gX0BOKnuQqG544U9jFuVbXbog2ljnmAVg/exec';
 
         // 多言語対応のラベル定義（タイ版：EN / ລາວ / ไทย / 日本語）
@@ -134,11 +133,23 @@
 
         const getBatch = (no) => (String(no || "").includes('-')) ? `第${String(no).split('-')[1].substring(0, 2)}期生` : "その他";
 
+        // YYMMDD を YYYY-MM-DD に変換する補助関数
+        const formatPassportDate = (yymmdd, isExpiry = false) => {
+            if (!/^\d{6}$/.test(yymmdd)) return '';
+            const yy = parseInt(yymmdd.slice(0, 2), 10);
+            const mm = yymmdd.slice(2, 4);
+            const dd = yymmdd.slice(4, 6);
+            const year = isExpiry
+                ? (2000 + yy)
+                : (yy <= 30 ? 2000 + yy : 1900 + yy);
+            return `${year}-${mm}-${dd}`;
+        };
+
         function App() {
             const [workers, setWorkers] = useState([]);
             const [loading, setLoading] = useState(true);
             const [isScanning, setIsScanning] = useState(false);
-            const [lang, setLang] = useState('en'); // デフォルトは英語
+            const [lang, setLang] = useState('en');
             const [selectedBatch, setSelectedBatch] = useState("ALL");
             const [selectedWorker, setSelectedWorker] = useState(null);
             const [searchQuery, setSearchQuery] = useState('');
@@ -148,7 +159,6 @@
 
             const t = TRANSLATIONS[lang];
 
-            // 言語変更時にbodyのクラスを切り替えてフォントを反映
             useEffect(() => {
                 document.body.className = `lang-${lang}`;
             }, [lang]);
@@ -185,11 +195,66 @@
                 try {
                     const worker = await Tesseract.createWorker('eng');
                     const { data: { text } } = await worker.recognize(file);
-                    console.log("OCR Result:", text);
-                    alert("Scan complete!");
                     await worker.terminate();
-                } catch (err) { alert(t.scanFailed); }
-                setIsScanning(false);
+
+                    console.log("OCR Result:\n", text);
+
+                    const lines = text
+                        .split(/\r?\n/)
+                        .map(l => l.trim().replace(/\s+/g, ''))
+                        .filter(Boolean);
+
+                    // MRZ 1行目（P<LAO... など）と 2行目（パスポート番号・生年月日・性別・有効期限）を探索
+                    const mrzLine1 = lines.find(l => /^P[<K][A-Z]{3}/i.test(l));
+                    const mrzLine2 = lines.find(l => /^[A-Z0-9<]{25,}$/i.test(l) && /\d{6}[MF<]\d{6}/i.test(l));
+
+                    const updates = {};
+
+                    if (mrzLine1) {
+                        const body = mrzLine1.replace(/^P[<K][A-Z]{3}/i, '');
+                        const parts = body.split('<<');
+                        const surname = (parts[0] || '').replace(/</g, ' ').trim();
+                        const givenNames = (parts[1] || '').replace(/</g, ' ').trim();
+                        const fullName = `${givenNames} ${surname}`.trim();
+                        if (fullName) updates.engName = fullName;
+                    }
+
+                    if (mrzLine2) {
+                        const clean2 = mrzLine2.toUpperCase();
+                        const rawPassNo = clean2.slice(0, 9).replace(/</g, '').trim();
+                        if (rawPassNo) updates.passport = rawPassNo;
+
+                        const match = clean2.match(/(\d{6})([MF<])(\d{6})/);
+                        if (match) {
+                            const dobStr = formatPassportDate(match[1], false);
+                            const sexStr = (match[2] === 'M' || match[2] === 'F') ? match[2] : '';
+                            const expStr = formatPassportDate(match[3], true);
+                            if (dobStr) updates.dob = dobStr;
+                            if (sexStr) updates.sex = sexStr;
+                            if (expStr) updates.dateOfExpiry = expStr;
+                        }
+                    }
+
+                    // MRZが取れなかった場合のフォールバック（パスポート番号らしき英数字）
+                    if (!updates.passport) {
+                        const passMatch = text.match(/\b[A-Z]{1,2}\d{6,8}\b/);
+                        if (passMatch) updates.passport = passMatch[0];
+                    }
+
+                    setEditData(prev => ({ ...prev, ...updates }));
+
+                    const filledCount = Object.keys(updates).length;
+                    alert(filledCount > 0
+                        ? `Scan complete! (${filledCount} fields updated)`
+                        : "Scan complete, but could not auto-extract fields. Check console log."
+                    );
+                } catch (err) {
+                    console.error(err);
+                    alert(t.scanFailed);
+                } finally {
+                    e.target.value = '';
+                    setIsScanning(false);
+                }
             };
 
             const batchTabs = useMemo(() => ["ALL", ...[...new Set(workers.map(w => getBatch(w.no)))].sort()], [workers]);
