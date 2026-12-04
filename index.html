@@ -261,7 +261,11 @@
                 const card = document.createElement('div');
                 card.className = "menu-card p-10 rounded-[2.5rem] cursor-pointer group text-center";
                 card.onclick = () => {
-                    location.href = `worker.html?mode=${selectedScreenMode}&country=${c.code}`;
+                    // タイ（th）のときだけ Workerthai.html に飛ばし、他は従来通り worker.html に飛ばす例
+                    if (c.code === 'th') {
+                        location.href = `Workerthai.html?mode=${selectedScreenMode}&country=${c.code}`;
+                    } else {
+                    　  location.href = `worker.html?mode=${selectedScreenMode}&country=${c.code}`;
                 };
                 card.innerHTML = `
                     <div class="text-5xl mb-4 group-hover:scale-110 transition-transform">${c.flag}</div>
