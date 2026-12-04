@@ -164,8 +164,9 @@
             const img = new Image();
             img.onload = () => {
                 const canvas = document.createElement('canvas');
-                // パスポート画像の下部35%をMRZ領域として切り出し（2倍に拡大して認識率向上）
-                const cropY = Math.floor(img.height * 0.65);
+                // 横長のMRZ切り抜き画像なら全体を使い、パスポート全体なら下部45%を切り出す
+                const isCroppedMrz = (img.width / img.height) > 2.2;
+                const cropY = isCroppedMrz ? 0 : Math.floor(img.height * 0.55);
                 const cropH = img.height - cropY;
                 const scale = 2;
                 canvas.width = img.width * scale;
@@ -179,7 +180,7 @@
                 const d = imgData.data;
                 for (let i = 0; i < d.length; i += 4) {
                     const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-                    const enhanced = gray < 140 ? 0 : 255;
+                    const enhanced = gray < 145 ? 0 : 255;
                     d[i] = d[i + 1] = d[i + 2] = enhanced;
                 }
                 ctx.putImageData(imgData, 0, 0);
@@ -237,7 +238,6 @@
                 if (!file) return;
                 setIsScanning(true);
                 try {
-                    // 1. 下部MRZ領域を切り出し強調してOCR実行（文字種を英大文字・数字・'<'に限定）
                     const mrzCanvas = await preprocessMrzImage(file);
                     const worker = await Tesseract.createWorker('eng');
                     await worker.setParameters({
@@ -245,8 +245,8 @@
                     });
                     let { data: { text } } = await worker.recognize(mrzCanvas);
 
-                    // 切り出し画像で取れなかった場合は元画像全体でも再試行
-                    if (!text || text.trim().length < 20) {
+                    // 切り出しで十分読めなかった場合は元画像全体で再試行
+                    if (!text || text.trim().length < 25) {
                         const fullRes = await worker.recognize(file);
                         text = fullRes.data.text;
                     }
@@ -254,37 +254,37 @@
 
                     console.log("MRZ OCR Result:\n", text);
 
-                    // 空白を詰めて大文字化
                     const lines = text
                         .toUpperCase()
                         .split(/\r?\n/)
                         .map(l => l.replace(/\s+/g, '').trim())
                         .filter(Boolean);
 
-                    // 1行目: P<LAOPHILA<<DAOHEUANG<<<...
-                    const mrzLine1 = lines.find(l => l.startsWith('P<') && l.includes('<<'));
+                    // 1行目: P<LAOPHILA<<DAOHEUANG<<<... （OCR誤認識の P<LA0 / PKLAO も許容）
+                    const mrzLine1 = lines.find(l => /^P[<K]LA[O0]/i.test(l))
+                                  || lines.find(l => l.includes('<<') && !/\d{6}/.test(l));
+
                     // 2行目: P2922638<1LAO8607047M3403048<<<<<<<<<<<<<<<2
-                    const mrzLine2 = lines.find(l => /[A-Z0-9]{7,9}<\d[A-Z]{3}\d{6}\d[MF<]\d{6}/.test(l))
+                    const mrzLine2 = lines.find(l => /[A-Z0-9]{7,9}[<K]\dLA[O0]\d{6}\d[MF<]\d{6}/.test(l))
                                   || lines.find(l => /\d{6}\d[MF<]\d{6}/.test(l));
 
                     const updates = {};
 
                     if (mrzLine1) {
-                        // 先頭5文字（P<LAO など）を除いた部分から姓・名を分離
-                        const body = mrzLine1.slice(5);
-                        const [rawSurname = '', rawGiven = ''] = body.split('<<');
-                        const surname = rawSurname.replace(/<+/g, ' ').trim();
-                        const givenName = rawGiven.replace(/<+/g, ' ').trim();
+                        // P<LAO (5文字) を除去し、末尾の連続する '<' を削除
+                        let body = mrzLine1.replace(/^P[<K]LA[O0]/i, '').replace(/<+$/g, '');
+                        // '<<' で姓と名を分割（OCRで '<K' に化けた場合も考慮）
+                        const parts = body.includes('<<') ? body.split('<<') : body.split(/<K|K</);
+                        const surname = (parts[0] || '').replace(/<+/g, ' ').trim();
+                        const givenName = (parts.slice(1).join(' ') || '').replace(/<+/g, ' ').trim();
                         const fullName = `${givenName} ${surname}`.trim();
                         if (fullName) updates.engName = fullName;
                     }
 
                     if (mrzLine2) {
-                        // パスポート番号（先頭9文字から '<' を除去）
                         const rawPassNo = mrzLine2.slice(0, 9).replace(/</g, '').trim();
                         if (rawPassNo) updates.passport = rawPassNo;
 
-                        // 生年月日(6桁) + チェックデジット(1桁) + 性別(M/F/<) + 有効期限(6桁)
                         const match = mrzLine2.match(/(\d{6})\d([MF<])(\d{6})/);
                         if (match) {
                             const dobStr = formatPassportDate(match[1], false);
@@ -304,10 +304,17 @@
                     setEditData(prev => ({ ...prev, ...updates }));
 
                     const filledCount = Object.keys(updates).length;
-                    alert(filledCount > 0
-                        ? `MRZ読み取り完了（${filledCount}項目を反映しました）\n氏名: ${updates.engName || '-'}\n旅券番号: ${updates.passport || '-'}`
-                        : "MRZの2行を読み取れませんでした。パスポート下部の2行が水平・鮮明に写る画像で再度お試しください。"
-                    );
+                    if (filledCount > 0) {
+                        alert(
+                            `読み取り完了（${filledCount}項目）\n` +
+                            `Full Name: ${updates.engName || '※未取得'}\n` +
+                            `Passport: ${updates.passport || '-'}\n` +
+                            `DOB: ${updates.dob || '-'} / Sex: ${updates.sex || '-'}\n` +
+                            `Expiry: ${updates.dateOfExpiry || '-'}`
+                        );
+                    } else {
+                        alert(`読み取れませんでした。\n[OCR結果]\n${text}`);
+                    }
                 } catch (err) {
                     console.error(err);
                     alert(t.scanFailed);
